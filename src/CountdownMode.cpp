@@ -10,10 +10,21 @@
 // Exit: amber (HA hue 30, s 100). Entry: red (hue 0).
 #define COUNTDOWN_EXIT_RGB 0xFF8000
 #define COUNTDOWN_ENTRY_RGB 0xFF0000
-#define COUNTDOWN_EXIT_PERIOD_MS 2000
-#define COUNTDOWN_ENTRY_PERIOD_MS 1200
-#define COUNTDOWN_ENTRY_FAST_PERIOD_MS 500
-#define COUNTDOWN_ENTRY_FAST_LAST_SEC 10
+
+// ---- Pulse timing (outer tubes 1 & 6 and LED backlight, always in sync) ----
+// Tiers by seconds left:  slow  > MEDIUM_AT_SEC
+//                         medium  FAST_AT_SEC+1 .. MEDIUM_AT_SEC
+//                         fast  <= FAST_AT_SEC
+#define COUNTDOWN_PULSE_MEDIUM_AT_SEC 30
+#define COUNTDOWN_PULSE_FAST_AT_SEC 10
+
+#define COUNTDOWN_EXIT_PERIOD_SLOW_MS 2000 // exit (amber)
+#define COUNTDOWN_EXIT_PERIOD_MEDIUM_MS 1000
+#define COUNTDOWN_EXIT_PERIOD_FAST_MS 500
+
+#define COUNTDOWN_ENTRY_PERIOD_SLOW_MS 1200 // entry (red)
+#define COUNTDOWN_ENTRY_PERIOD_MEDIUM_MS 800
+#define COUNTDOWN_ENTRY_PERIOD_FAST_MS 500
 
 // Tubes 2-5 in drawing priority order: S ones, S tens, M ones, M tens.
 static const uint8_t countdownTubes[4] = {SECONDS_TENS, MINUTES_ONES, MINUTES_TENS, HOURS_ONES};
@@ -179,14 +190,17 @@ void CountdownMode::loop()
     reportHeap("during");
   }
 
-  // Pulse: phase accumulates, so period changes (entry speed-up) don't jump.
-  uint32_t period_ms = COUNTDOWN_EXIT_PERIOD_MS;
-  uint32_t rgb = COUNTDOWN_EXIT_RGB;
-  if (_mode == entry_delay)
-  {
-    rgb = COUNTDOWN_ENTRY_RGB;
-    period_ms = seconds_left <= COUNTDOWN_ENTRY_FAST_LAST_SEC ? COUNTDOWN_ENTRY_FAST_PERIOD_MS : COUNTDOWN_ENTRY_PERIOD_MS;
-  }
+  // Pulse: the period follows the seconds left every frame (so a start or resync below a threshold
+  // gets the right tier at once), and the phase accumulates, so a tier change doesn't jump.
+  bool entry = (_mode == entry_delay);
+  uint32_t rgb = entry ? COUNTDOWN_ENTRY_RGB : COUNTDOWN_EXIT_RGB;
+  uint32_t period_ms;
+  if (seconds_left <= COUNTDOWN_PULSE_FAST_AT_SEC)
+    period_ms = entry ? COUNTDOWN_ENTRY_PERIOD_FAST_MS : COUNTDOWN_EXIT_PERIOD_FAST_MS;
+  else if (seconds_left <= COUNTDOWN_PULSE_MEDIUM_AT_SEC)
+    period_ms = entry ? COUNTDOWN_ENTRY_PERIOD_MEDIUM_MS : COUNTDOWN_EXIT_PERIOD_MEDIUM_MS;
+  else
+    period_ms = entry ? COUNTDOWN_ENTRY_PERIOD_SLOW_MS : COUNTDOWN_EXIT_PERIOD_SLOW_MS;
   _phase += float(now - _lastPhaseMillis) / period_ms;
   _phase -= floorf(_phase);
   _lastPhaseMillis = now;
