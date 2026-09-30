@@ -104,6 +104,19 @@ public:
     pattern_needs_init = true;
   }
 
+  // Temporary override (countdown): show this color at full brightness on all LEDs, ignoring power,
+  // pattern and dimming. The config is not touched, so clearing the override restores everything.
+  void setOverride(uint32_t color)
+  {
+    override_active = true;
+    override_color = color;
+  }
+  void clearOverride()
+  {
+    override_active = false;
+    pattern_needs_init = true;
+  }
+
   // Helper methods
   uint32_t phaseToColor(uint16_t phase);
   uint32_t hueToPhase(float hue);
@@ -117,6 +130,8 @@ public:
 
 private:
   bool dimming = false;
+  bool override_active = false;
+  uint32_t override_color = 0;
   bool pattern_needs_init;
   bool off;
 

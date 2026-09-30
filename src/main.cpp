@@ -27,6 +27,7 @@
 #include "DimmingManager.h"
 #include "PowerManager.h"
 #include "DisplayHelpers.h"
+#include "CountdownMode.h"
 
 char UniqueDeviceName[32];
 
@@ -43,6 +44,7 @@ MenuRenderer menuRenderer;
 GeolocationManager geolocation;
 DimmingManager dimming;
 PowerManager powerManager;
+CountdownMode countdown;
 
 void setup()
 {
@@ -147,7 +149,8 @@ void setup()
   tfts.print("MQTT start...");
   Serial.println("\nMQTT start...");
   MQTTStart(false);
-  mqttProcessor.begin(&tfts, &backlights, &uclock, &stored_config, &menu);
+  countdown.begin(&tfts, &backlights, &uclock);
+  mqttProcessor.begin(&tfts, &backlights, &uclock, &stored_config, &menu, &countdown);
   tfts.println("Done!");
   Serial.println("MQTT start Done!");
   tfts.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -208,6 +211,7 @@ void setup()
   tfts.fillScreen(TFT_BLACK);
   uclock.loop();
   updateClockDisplay(tfts, uclock, TFTs::force);
+  Serial.printf("Free heap: %u bytes (largest block %u).\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   Serial.println("Starting main loop...");
 }
 
@@ -229,32 +233,46 @@ void loop()
   gestureHandler.handle(buttons);
 #endif
 
-#ifndef ONE_BUTTON_ONLY_MENU
-  if (buttons.power.isDownEdge() && (menu.getState() == Menu::idle))
+  // Any button press while the countdown is shown hides it (back to the clock) and is not used otherwise.
+  bool countdownOwnsDisplay = countdown.isShowing();
+  if (countdownOwnsDisplay && buttons.stateChanged())
   {
-    powerManager.handlePowerButton();
+    countdown.hide();
   }
+
+  if (!countdownOwnsDisplay)
+  {
+#ifndef ONE_BUTTON_ONLY_MENU
+    if (buttons.power.isDownEdge() && (menu.getState() == Menu::idle))
+    {
+      powerManager.handlePowerButton();
+    }
 #endif
 
-  menu.loop(buttons);
+    menu.loop(buttons);
 
 #ifdef CAPACITIVE_TOUCH_BUTTONS
-  if (menu.isPowerToggle())
-  {
-    powerManager.handlePowerToggle();
-  }
+    if (menu.isPowerToggle())
+    {
+      powerManager.handlePowerToggle();
+    }
 #endif
+  }
 
+  countdown.loop();
   backlights.loop();
   uclock.loop();
 
+  if (!countdown.isShowing())
+  {
 #ifdef DIMMING
-  dimming.check();
+    dimming.check();
 #endif
 
-  updateClockDisplay(tfts, uclock);
+    updateClockDisplay(tfts, uclock);
 
-  menuRenderer.loop(menu);
+    menuRenderer.loop(menu);
+  }
 
 #ifdef GEOLOCATION_ENABLED
   geolocation.checkUpdateNeeded();
@@ -263,7 +281,8 @@ void loop()
   uint32_t time_in_loop = millis() - millis_at_top;
   if (time_in_loop < 20)
   {
-    tfts.LoadNextImage();
+    if (!countdown.isShowing()) // the countdown loads its images in slices itself
+      tfts.LoadNextImage();
 
     time_in_loop = millis() - millis_at_top;
     if (time_in_loop < 20)

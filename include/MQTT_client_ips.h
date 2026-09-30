@@ -77,6 +77,9 @@ extern uint8_t MQTTCommandBreathBpm;
 extern bool MQTTCommandBreathBpmReceived;
 extern float MQTTCommandRainbowSec;
 extern bool MQTTCommandRainbowSecReceived;
+extern char MQTTCommandCountdownMode[];
+extern uint32_t MQTTCommandCountdownMs;
+extern bool MQTTCommandCountdownReceived;
 
 // Status to server.
 extern bool MQTTStatusMainPower;
@@ -96,10 +99,15 @@ extern bool MQTTStatusBlankZeroHours;
 extern uint8_t MQTTStatusPulseBpm;
 extern uint8_t MQTTStatusBreathBpm;
 extern float MQTTStatusRainbowSec;
+extern bool MQTTStatusCountdownActive;
+extern bool MQTTStatusCountdownHidden;
+extern char MQTTStatusCountdownMode[];
+extern uint16_t MQTTStatusCountdownSeconds;
 
 bool MQTTStart(bool restart);
 void MQTTLoopFrequently();
 void MQTTLoopInFreeTime();
 void MQTTReportBackEverything(bool force);
+void MQTTReportCountdown(bool force);
 
 #endif /* MQTT_client_H_ */

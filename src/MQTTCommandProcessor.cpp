@@ -5,8 +5,9 @@
 
 #define MQTT_SAVE_PREFERENCES_AFTER_SEC 60
 
-void MQTTCommandProcessor::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu)
+void MQTTCommandProcessor::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu, CountdownMode *countdown)
 {
+  _countdown = countdown;
   _tfts = tfts;
   _backlights = backlights;
   _uclock = uclock;
@@ -19,6 +20,7 @@ void MQTTCommandProcessor::loop()
   MQTTLoopFrequently();
   processCommands();
   updateStatus();
+  MQTTReportCountdown(false);
 
   if (_lastCommandExecuted != (uint32_t)-1)
   {
@@ -39,47 +41,60 @@ void MQTTCommandProcessor::loopInFreeTime()
 
 void MQTTCommandProcessor::processCommands()
 {
+  if (MQTTCommandCountdownReceived)
+    handleCountdown();
+
+  // While the countdown owns the displays, main/back light commands stay queued (their flags stay set,
+  // the latest values are kept) and are applied once the normal display is restored.
+  bool lightCommandsAllowed = !_countdown->isShowing();
+
   bool commandReceived =
-      MQTTCommandMainPowerReceived ||
-      MQTTCommandBackPowerReceived ||
-      MQTTCommandStateReceived ||
-      MQTTCommandBrightnessReceived ||
-      MQTTCommandMainBrightnessReceived ||
-      MQTTCommandBackBrightnessReceived ||
-      MQTTCommandPatternReceived ||
-      MQTTCommandBackPatternReceived ||
-      MQTTCommandBackColorPhaseReceived ||
-      MQTTCommandBackSaturationReceived ||
-      MQTTCommandGraphicReceived ||
-      MQTTCommandMainGraphicReceived ||
       MQTTCommandUseTwelveHoursReceived ||
       MQTTCommandBlankZeroHoursReceived ||
       MQTTCommandPulseBpmReceived ||
       MQTTCommandBreathBpmReceived ||
       MQTTCommandRainbowSecReceived;
+  if (lightCommandsAllowed)
+    commandReceived = commandReceived ||
+                      MQTTCommandMainPowerReceived ||
+                      MQTTCommandBackPowerReceived ||
+                      MQTTCommandStateReceived ||
+                      MQTTCommandBrightnessReceived ||
+                      MQTTCommandMainBrightnessReceived ||
+                      MQTTCommandBackBrightnessReceived ||
+                      MQTTCommandPatternReceived ||
+                      MQTTCommandBackPatternReceived ||
+                      MQTTCommandBackColorPhaseReceived ||
+                      MQTTCommandBackSaturationReceived ||
+                      MQTTCommandGraphicReceived ||
+                      MQTTCommandMainGraphicReceived;
 
-  if (MQTTCommandMainPowerReceived)
-    handleMainPower();
-  if (MQTTCommandBackPowerReceived)
-    handleBackPower();
-  if (MQTTCommandStateReceived)
-    handleState();
-  if (MQTTCommandMainBrightnessReceived)
-    handleMainBrightness();
-  if (MQTTCommandBackBrightnessReceived)
-    handleBackBrightness();
-  if (MQTTCommandPatternReceived)
-    handlePattern();
-  if (MQTTCommandBackPatternReceived)
-    handleBackPattern();
-  if (MQTTCommandBackColorPhaseReceived)
-    handleBackColorPhase();
-  if (MQTTCommandBackSaturationReceived)
-    handleBackSaturation();
-  if (MQTTCommandGraphicReceived)
-    handleGraphic();
-  if (MQTTCommandMainGraphicReceived)
-    handleMainGraphic();
+  if (lightCommandsAllowed)
+  {
+    if (MQTTCommandMainPowerReceived)
+      handleMainPower();
+    if (MQTTCommandBackPowerReceived)
+      handleBackPower();
+    if (MQTTCommandStateReceived)
+      handleState();
+    if (MQTTCommandMainBrightnessReceived)
+      handleMainBrightness();
+    if (MQTTCommandBackBrightnessReceived)
+      handleBackBrightness();
+    if (MQTTCommandPatternReceived)
+      handlePattern();
+    if (MQTTCommandBackPatternReceived)
+      handleBackPattern();
+    if (MQTTCommandBackColorPhaseReceived)
+      handleBackColorPhase();
+    if (MQTTCommandBackSaturationReceived)
+      handleBackSaturation();
+    if (MQTTCommandGraphicReceived)
+      handleGraphic();
+    if (MQTTCommandMainGraphicReceived)
+      handleMainGraphic();
+    MQTTCommandBrightnessReceived = false; // not used in Home Assistant mode
+  }
   if (MQTTCommandUseTwelveHoursReceived)
     handleUseTwelveHours();
   if (MQTTCommandBlankZeroHoursReceived)
@@ -100,11 +115,12 @@ void MQTTCommandProcessor::processCommands()
 
 void MQTTCommandProcessor::updateStatus()
 {
-  MQTTStatusMainPower = _tfts->isEnabled();
+  // While the countdown is shown, report the display state that will be restored, so Home Assistant doesn't see it change.
+  MQTTStatusMainPower = _countdown->isShowing() ? _countdown->getSavedDisplayEnabled() : _tfts->isEnabled();
   MQTTStatusBackPower = _backlights->getPower();
   MQTTStatusState = (_uclock->getActiveGraphicIdx() + 1) * 5;
   MQTTStatusBrightness = _backlights->getIntensity();
-  MQTTStatusMainBrightness = _tfts->dimming;
+  MQTTStatusMainBrightness = _countdown->isShowing() ? _countdown->getSavedDimming() : _tfts->dimming;
   MQTTStatusBackBrightness = _backlights->getIntensity();
   strcpy(MQTTStatusPattern, _backlights->getPatternStr().c_str());
   strcpy(MQTTStatusBackPattern, _backlights->getPatternStr().c_str());
@@ -118,6 +134,21 @@ void MQTTCommandProcessor::updateStatus()
   MQTTStatusPulseBpm = _backlights->getPulseRate();
   MQTTStatusBreathBpm = _backlights->getBreathRate();
   MQTTStatusRainbowSec = _backlights->getRainbowDuration();
+  MQTTStatusCountdownActive = _countdown->isActive();
+  MQTTStatusCountdownHidden = _countdown->isHidden();
+  strcpy(MQTTStatusCountdownMode, _countdown->getModeStr());
+  MQTTStatusCountdownSeconds = _countdown->getSecondsLeft();
+}
+
+void MQTTCommandProcessor::handleCountdown()
+{
+  MQTTCommandCountdownReceived = false;
+  if (strcmp(MQTTCommandCountdownMode, "stop") == 0)
+    _countdown->stop();
+  else if (strcmp(MQTTCommandCountdownMode, "exit") == 0)
+    _countdown->start(CountdownMode::exit_delay, MQTTCommandCountdownMs);
+  else if (strcmp(MQTTCommandCountdownMode, "entry") == 0)
+    _countdown->start(CountdownMode::entry_delay, MQTTCommandCountdownMs);
 }
 
 void MQTTCommandProcessor::handleMainPower()

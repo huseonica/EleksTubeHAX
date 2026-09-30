@@ -68,6 +68,14 @@ void Backlights::setIntensity(uint8_t intensity)
 
 void Backlights::loop()
 {
+  if (override_active)
+  {
+    setBrightness(255);
+    fill(override_color);
+    show();
+    return; // clearOverride() re-initializes the pattern
+  }
+
   //   enum patterns { dark, test, constant, rainbow, pulse, breath, num_patterns };
   if (off || config->pattern == dark)
   {
