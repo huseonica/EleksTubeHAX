@@ -38,6 +38,7 @@ private:
   void handlePattern();
   void handleBackPattern();
   void handleBackColorPhase();
+  void handleBackSaturation();
   void handleGraphic();
   void handleMainGraphic();
   void handleUseTwelveHours();

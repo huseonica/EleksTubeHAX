@@ -89,7 +89,10 @@ void MenuRenderer::renderBacklightPattern(int8_t change)
 void MenuRenderer::renderPatternColor(int8_t change)
 {
   if (change != 0)
+  {
     _backlights->adjustColorPhase(change * 16);
+    _backlights->setSaturation(_backlights->max_saturation); // Lets a white backlight get its color back without HA.
+  }
   setupMenuDisplay();
   _tfts->println("Color:");
   _tfts->printf("%06X\n", _backlights->getColor());

@@ -49,6 +49,7 @@ void MQTTCommandProcessor::processCommands()
       MQTTCommandPatternReceived ||
       MQTTCommandBackPatternReceived ||
       MQTTCommandBackColorPhaseReceived ||
+      MQTTCommandBackSaturationReceived ||
       MQTTCommandGraphicReceived ||
       MQTTCommandMainGraphicReceived ||
       MQTTCommandUseTwelveHoursReceived ||
@@ -73,6 +74,8 @@ void MQTTCommandProcessor::processCommands()
     handleBackPattern();
   if (MQTTCommandBackColorPhaseReceived)
     handleBackColorPhase();
+  if (MQTTCommandBackSaturationReceived)
+    handleBackSaturation();
   if (MQTTCommandGraphicReceived)
     handleGraphic();
   if (MQTTCommandMainGraphicReceived)
@@ -107,6 +110,7 @@ void MQTTCommandProcessor::updateStatus()
   strcpy(MQTTStatusBackPattern, _backlights->getPatternStr().c_str());
   _backlights->getPatternStr().toCharArray(MQTTStatusBackPattern, _backlights->getPatternStr().length() + 1);
   MQTTStatusBackColorPhase = _backlights->getColorPhase();
+  MQTTStatusBackSaturation = _backlights->getSaturation();
   MQTTStatusGraphic = _uclock->getActiveGraphicIdx();
   MQTTStatusMainGraphic = _uclock->getActiveGraphicIdx();
   MQTTStatusUseTwelveHours = _uclock->getTwelveHour();
@@ -208,6 +212,12 @@ void MQTTCommandProcessor::handleBackColorPhase()
 {
   MQTTCommandBackColorPhaseReceived = false;
   _backlights->setColorPhase(MQTTCommandBackColorPhase);
+}
+
+void MQTTCommandProcessor::handleBackSaturation()
+{
+  MQTTCommandBackSaturationReceived = false;
+  _backlights->setSaturation(MQTTCommandBackSaturation);
 }
 
 void MQTTCommandProcessor::handleGraphic()
