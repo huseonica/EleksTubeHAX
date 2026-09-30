@@ -41,3 +41,6 @@ include/_USER_DEFINES.h
 
 # Local agent instructions.
 AGENTS.md
+
+# macOS Finder metadata.
+.DS_Store

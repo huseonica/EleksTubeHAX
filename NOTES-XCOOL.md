@@ -52,7 +52,8 @@ Add `--upload-port /dev/cu.usbserial-XXX` if PlatformIO picks the wrong port.
 - `data/clockfaces.txt`: one name per line in slot order. These become the Home Assistant
   effect list for the main display.
 - Candidate sets live in `assets/other graphics/`.
-- Backup of the stock faces: `~/Projects/EleksTubeHAX-XCOOL-backups/data.backup-20260930-082051/`
+- Backup of the stock faces: `../EleksTubeHAX-XCOOL-backups/data.backup-20260930-082051/` (next to this
+  repo in the Dropbox "Other Coding Projects" folder)
 
 ## Custom changes (branch `gen2-custom-faces`, tag `xcool-v1`)
 
@@ -61,6 +62,21 @@ Add `--upload-port /dev/cu.usbserial-XXX` if PlatformIO picks the wrong port.
    and Breath patterns (s=100 pure color, s=0 white, in between = pastel). Changing the
    color from the clock's menu resets saturation to 100. Saturation is stored in padding bytes
    of the saved backlight config, so older saved settings still load (see commit message).
+3. Alarm countdown mode (`src/CountdownMode.cpp`), sent by Home Assistant during the home alarm's
+   exit/entry delays. Display-only, RAM-only, and it always falls back to the clock:
+   - Command topic `elekstubehax/elekstubeg2-xxxxxx/countdown/set`:
+     `{"mode":"exit","seconds":60}`, `{"mode":"entry","seconds":30}`, `{"mode":"stop"}`.
+     Seconds must be 1..600. A repeated start of the same mode only resyncs if it is more than 1 s off.
+   - Status topic `elekstubehax/elekstubeg2-xxxxxx/countdown` (`active`, `mode`, `seconds`, `hidden`),
+     and the HA entity `binary_sensor.elekstube_ips_tube_clock_gen2_xxxxxx_countdown_active`.
+   - Tubes 2-5 show M M S S; tubes 1 and 6 and the LEDs pulse amber (exit) or red (entry).
+     The pulse periods and the 30 s / 10 s thresholds are one constants block at the top of
+     `CountdownMode.cpp`.
+   - Ends by itself at 0. On end, display on/off, dimming and the backlight come back as they were;
+     main/back light commands received meanwhile are applied afterwards. Any button press hides it
+     until the next start (a same-mode resync keeps it hidden).
+   - Digit images are loaded in 12 ms slices between pulse frames; there isn't enough RAM to
+     preload a face's 10 images.
 
 ## Upstream
 
