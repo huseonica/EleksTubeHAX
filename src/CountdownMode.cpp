@@ -31,11 +31,12 @@ static const uint8_t countdownTubes[4] = {SECONDS_TENS, MINUTES_ONES, MINUTES_TE
 // Tubes 1 and 6 (both outer displays), filled together.
 #define COUNTDOWN_OUTER_MAP (HOURS_TENS_MAP | SECONDS_ONES_MAP)
 
-void CountdownMode::begin(TFTs *tfts, Backlights *backlights, Clock *uclock)
+void CountdownMode::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, DimmingManager *dimming)
 {
   _tfts = tfts;
   _backlights = backlights;
   _uclock = uclock;
+  _dimming = dimming;
 }
 
 const char *CountdownMode::getModeStr()
@@ -156,9 +157,13 @@ void CountdownMode::restore()
 
   _tfts->dimming = _savedDimming;
   _tfts->ProcessUpdatedDimming();
+  // Night dimming is paused while the countdown is shown. If a day/night boundary passed meanwhile,
+  // apply it now instead of keeping the brightness saved at show() (check() redraws if it changes).
+  bool redrawn = _dimming && _dimming->check();
   if (_savedEnabled)
   {
-    updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+    if (!redrawn)
+      updateClockDisplay(*_tfts, *_uclock, TFTs::force);
   }
   else
   {

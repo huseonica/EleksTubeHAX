@@ -77,6 +77,7 @@ bool DimmingManager::applyDay()
 {
   _tfts->dimming = 255;
   _tfts->ProcessUpdatedDimming();
+  _backlights->setDimming(false);
   return true;
 }
 

@@ -13,6 +13,7 @@
 #include "TFTs.h"
 #include "Backlights.h"
 #include "Clock.h"
+#include "DimmingManager.h"
 
 #define COUNTDOWN_MAX_SEC 600
 
@@ -26,7 +27,7 @@ public:
     entry_delay
   };
 
-  void begin(TFTs *tfts, Backlights *backlights, Clock *uclock);
+  void begin(TFTs *tfts, Backlights *backlights, Clock *uclock, DimmingManager *dimming);
   void loop();
 
   void start(mode_t mode, uint32_t duration_ms); // start, resync or switch mode
@@ -47,6 +48,7 @@ private:
   TFTs *_tfts = nullptr;
   Backlights *_backlights = nullptr;
   Clock *_uclock = nullptr;
+  DimmingManager *_dimming = nullptr;
 
   mode_t _mode = none;
   uint32_t _endMillis = 0;

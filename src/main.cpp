@@ -149,7 +149,7 @@ void setup()
   tfts.print("MQTT start...");
   Serial.println("\nMQTT start...");
   MQTTStart(false);
-  countdown.begin(&tfts, &backlights, &uclock);
+  countdown.begin(&tfts, &backlights, &uclock, &dimming);
   mqttProcessor.begin(&tfts, &backlights, &uclock, &stored_config, &menu, &countdown);
   tfts.println("Done!");
   Serial.println("MQTT start Done!");
