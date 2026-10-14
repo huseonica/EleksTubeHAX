@@ -5,9 +5,10 @@
 
 #define MQTT_SAVE_PREFERENCES_AFTER_SEC 60
 
-void MQTTCommandProcessor::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu, CountdownMode *countdown)
+void MQTTCommandProcessor::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu, CountdownMode *countdown, NowPlayingMode *nowPlaying)
 {
   _countdown = countdown;
+  _nowPlaying = nowPlaying;
   _tfts = tfts;
   _backlights = backlights;
   _uclock = uclock;
@@ -21,6 +22,7 @@ void MQTTCommandProcessor::loop()
   processCommands();
   updateStatus();
   MQTTReportCountdown(false);
+  MQTTReportNowPlaying(false);
 
   if (_lastCommandExecuted != (uint32_t)-1)
   {
@@ -43,6 +45,11 @@ void MQTTCommandProcessor::processCommands()
 {
   if (MQTTCommandCountdownReceived)
     handleCountdown();
+  if (MQTTCommandNowPlayingReceived)
+  {
+    MQTTCommandNowPlayingReceived = false;
+    _nowPlaying->handleMessage(MQTTCommandNowPlaying);
+  }
 
   // While the countdown owns the displays, main/back light commands stay queued (their flags stay set,
   // the latest values are kept) and are applied once the normal display is restored.
@@ -138,6 +145,25 @@ void MQTTCommandProcessor::updateStatus()
   MQTTStatusCountdownHidden = _countdown->isHidden();
   strcpy(MQTTStatusCountdownMode, _countdown->getModeStr());
   MQTTStatusCountdownSeconds = _countdown->getSecondsLeft();
+  MQTTStatusNowPlayingActive = _nowPlaying->isActive();
+  MQTTStatusNowPlayingHidden = _nowPlaying->isHidden();
+  MQTTStatusNowPlayingState = _nowPlaying->getStateStr();
+  MQTTStatusNowPlayingTitle = _nowPlaying->getTitle();
+}
+
+// After a main display change: redraw the clock, or let now playing redraw itself if it's shown.
+// A face change while now playing is shown only affects tubes 3-6, which notice it by themselves.
+void MQTTCommandProcessor::refreshMainDisplay(bool faceOnly)
+{
+  if (_nowPlaying->isShowing())
+  {
+    if (!faceOnly)
+      _nowPlaying->redraw();
+  }
+  else
+  {
+    updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+  }
 }
 
 void MQTTCommandProcessor::handleCountdown()
@@ -163,7 +189,7 @@ void MQTTCommandProcessor::handleMainPower()
 #else
       _tfts->enableAllDisplays();
 #endif
-      updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+      refreshMainDisplay(false);
     }
   }
   else
@@ -196,7 +222,7 @@ void MQTTCommandProcessor::handleState()
   Serial.printf("Graphic change request from MQTT; command: %d, index: %d\n", MQTTCommandState, idx);
   _uclock->setClockGraphicsIdx(idx);
   _tfts->current_graphic = _uclock->getActiveGraphicIdx();
-  updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+  refreshMainDisplay(true);
 }
 
 void MQTTCommandProcessor::handleMainBrightness()
@@ -204,7 +230,7 @@ void MQTTCommandProcessor::handleMainBrightness()
   MQTTCommandMainBrightnessReceived = false;
   _tfts->dimming = MQTTCommandMainBrightness;
   _tfts->ProcessUpdatedDimming();
-  updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+  refreshMainDisplay(false);
 }
 
 void MQTTCommandProcessor::handleBackBrightness()
@@ -256,7 +282,7 @@ void MQTTCommandProcessor::handleGraphic()
   MQTTCommandGraphicReceived = false;
   _uclock->setClockGraphicsIdx(MQTTCommandGraphic);
   _tfts->current_graphic = _uclock->getActiveGraphicIdx();
-  updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+  refreshMainDisplay(true);
 }
 
 void MQTTCommandProcessor::handleMainGraphic()
@@ -264,7 +290,7 @@ void MQTTCommandProcessor::handleMainGraphic()
   MQTTCommandMainGraphicReceived = false;
   _uclock->setClockGraphicsIdx(MQTTCommandMainGraphic);
   _tfts->current_graphic = _uclock->getActiveGraphicIdx();
-  updateClockDisplay(*_tfts, *_uclock, TFTs::force);
+  refreshMainDisplay(true);
 }
 
 void MQTTCommandProcessor::handleUseTwelveHours()

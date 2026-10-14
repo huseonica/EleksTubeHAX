@@ -80,6 +80,11 @@ bool loadCARootCert();
 // Variables
 char outbuf[64];
 
+// Diagnostic: longest gap between MQTTclient.loop() calls, reported when the connection drops.
+static uint32_t lastMQTTLoopMillis = 0;
+static uint32_t maxMQTTLoopGapMs = 0;
+static uint32_t mqttConnectedSinceMillis = 0;
+
 uint32_t lastTimeSent = (uint32_t)(MQTT_REPORT_STATUS_EVERY_SEC * -1000);
 uint32_t LastTimeTriedToConnect = 0;
 
@@ -101,6 +106,7 @@ bool MQTTCommandStateReceived = false;
 #define TopicBreath "breath_bpm"
 #define TopicRainbow "rainbow_duration"
 #define TopicCountdown "countdown"
+#define TopicNowPlaying "nowplaying"
 #endif
 
 bool MQTTCommandMainPower = true;
@@ -146,6 +152,8 @@ bool MQTTCommandRainbowSecReceived = false;
 char MQTTCommandCountdownMode[8] = ""; // "exit", "entry" or "stop"
 uint32_t MQTTCommandCountdownMs = 0;
 bool MQTTCommandCountdownReceived = false;
+NowPlayingMessage MQTTCommandNowPlaying;
+bool MQTTCommandNowPlayingReceived = false;
 
 // Status to server for Home Assistant.
 bool MQTTStatusMainPower = true;
@@ -172,6 +180,10 @@ bool MQTTStatusCountdownActive = false;
 bool MQTTStatusCountdownHidden = false;
 char MQTTStatusCountdownMode[8] = "none";
 uint16_t MQTTStatusCountdownSeconds = 0;
+bool MQTTStatusNowPlayingActive = false;
+bool MQTTStatusNowPlayingHidden = false;
+const char *MQTTStatusNowPlayingState = "none";
+const char *MQTTStatusNowPlayingTitle = "";
 
 int LastSentMainPowerState = -1;
 int LastSentBackPowerState = -1;
@@ -193,6 +205,10 @@ int LastSentCountdownActive = -1;
 bool LastSentCountdownHidden = false;
 char LastSentCountdownMode[8] = "";
 int LastSentCountdownSeconds = -1;
+int LastSentNowPlayingActive = -1;
+bool LastSentNowPlayingHidden = false;
+char LastSentNowPlayingState[8] = "";
+uint32_t LastSentNowPlayingTitleHash = 0;
 
 // Plain MQTT.
 int LastSentSignalLevel = 999;
@@ -417,8 +433,132 @@ void MQTTReportState(bool forceUpdateEverything)
   }
 
   MQTTReportCountdown(forceUpdateEverything);
+  MQTTReportNowPlaying(forceUpdateEverything);
 #endif
 }
+
+#ifdef MQTT_HOME_ASSISTANT
+static uint32_t hashString(const char *s)
+{
+  uint32_t h = 5381;
+  while (*s)
+    h = h * 33 + uint8_t(*s++);
+  return h;
+}
+#endif
+
+// Sent on changes only (not every second), so Home Assistant doesn't record a new state all the time.
+void MQTTReportNowPlaying(bool force)
+{
+#ifdef MQTT_HOME_ASSISTANT
+  if (!MQTTclient.connected())
+    return;
+  uint32_t titleHash = hashString(MQTTStatusNowPlayingTitle);
+  if (!force && MQTTStatusNowPlayingActive == LastSentNowPlayingActive && MQTTStatusNowPlayingHidden == LastSentNowPlayingHidden &&
+      titleHash == LastSentNowPlayingTitleHash && strcmp(MQTTStatusNowPlayingState, LastSentNowPlayingState) == 0)
+    return;
+
+  JsonDocument state;
+  state["active"] = MQTTStatusNowPlayingActive;
+  state["state"] = MQTTStatusNowPlayingState;
+  state["hidden"] = MQTTStatusNowPlayingHidden;
+  state["title"] = MQTTStatusNowPlayingTitle;
+
+  if (MQTTPublish(concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicNowPlaying, "", ""), &state, MQTT_RETAIN_STATE_MESSAGES))
+  {
+    LastSentNowPlayingActive = MQTTStatusNowPlayingActive;
+    LastSentNowPlayingHidden = MQTTStatusNowPlayingHidden;
+    LastSentNowPlayingTitleHash = titleHash;
+    strncpy(LastSentNowPlayingState, MQTTStatusNowPlayingState, sizeof(LastSentNowPlayingState) - 1);
+    LastSentNowPlayingState[sizeof(LastSentNowPlayingState) - 1] = '\0';
+  }
+#endif
+}
+
+#ifdef MQTT_HOME_ASSISTANT
+// Text field: strings are folded to ASCII; numbers (HA templates may turn "1999" into 1999) are printed.
+static void jsonText(JsonVariantConst v, char *out, size_t size)
+{
+  if (v.is<const char *>())
+  {
+    nowPlayingFoldToAscii(v.as<const char *>(), out, size);
+  }
+  else if (v.is<long>() || v.is<double>())
+  {
+    char tmp[24];
+    serializeJson(v, tmp, sizeof(tmp));
+    nowPlayingFoldToAscii(tmp, out, size);
+  }
+  else
+  {
+    out[0] = '\0';
+  }
+}
+
+// Number field, also accepted as a numeric string. Returns false when missing or not a number.
+static bool jsonNumber(JsonVariantConst v, double &out)
+{
+  if (v.is<double>() || v.is<long>())
+  {
+    out = v.as<double>();
+    return true;
+  }
+  if (v.is<const char *>())
+  {
+    const char *s = v.as<const char *>();
+    char *end;
+    out = strtod(s, &end);
+    return end != s;
+  }
+  return false;
+}
+
+static void MQTTParseNowPlaying(const byte *payload, unsigned int length)
+{
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, payload, length);
+  if (err)
+  {
+    Serial.print("WARNING: JSON error in nowplaying/set: ");
+    Serial.println(err.c_str());
+    return;
+  }
+  const char *state = doc["state"].is<const char *>() ? doc["state"].as<const char *>() : "";
+  if (strcmp(state, "playing") != 0 && strcmp(state, "paused") != 0 && strcmp(state, "stop") != 0)
+  {
+    Serial.printf("WARNING: nowplaying/set ignored, unknown state: \"%.20s\"\n", state);
+    return;
+  }
+
+  NowPlayingMessage &m = MQTTCommandNowPlaying;
+  strcpy(m.state, state);
+  jsonText(doc["title"], m.title, sizeof(m.title));
+  jsonText(doc["artist"], m.artist, sizeof(m.artist));
+  jsonText(doc["album"], m.album, sizeof(m.album));
+  jsonText(doc["playlist"], m.playlist, sizeof(m.playlist));
+  jsonText(doc["next"], m.next, sizeof(m.next));
+  jsonText(doc["format"], m.format, sizeof(m.format));
+  jsonText(doc["repeat"], m.repeat, sizeof(m.repeat));
+
+  double d;
+  m.positionMs = (jsonNumber(doc["position"], d) && d >= 0 && d < 360000) ? int32_t(lround(d * 1000)) : -1;
+  m.durationMs = (jsonNumber(doc["duration"], d) && d > 0 && d < 360000) ? int32_t(lround(d * 1000)) : 0;
+  m.index = (jsonNumber(doc["index"], d) && d >= 0 && d < 32000) ? int16_t(d) : -1;
+  m.total = (jsonNumber(doc["total"], d) && d >= 0 && d < 32000) ? int16_t(d) : -1;
+
+  JsonVariantConst sh = doc["shuffle"];
+  if (sh.is<bool>())
+    m.shuffle = sh.as<bool>() ? 1 : 0;
+  else if (sh.is<const char *>() && (strcasecmp(sh.as<const char *>(), "true") == 0 || strcasecmp(sh.as<const char *>(), "on") == 0))
+    m.shuffle = 1;
+  else if (sh.is<const char *>() && (strcasecmp(sh.as<const char *>(), "false") == 0 || strcasecmp(sh.as<const char *>(), "off") == 0))
+    m.shuffle = 0;
+  else
+    m.shuffle = -1;
+
+  MQTTCommandNowPlayingReceived = true;
+}
+#endif
 
 // Called every loop too, so the seconds keep flowing while the countdown animation is busy.
 void MQTTReportCountdown(bool force)
@@ -541,6 +681,8 @@ bool MQTTStart(bool restart)
     {
       Serial.println("MQTT connected");
       MQTTConnected = true;
+      mqttConnectedSinceMillis = millis();
+      maxMQTTLoopGapMs = 0;
       MQTTReportAvailability(MQTT_ALIVE_MSG_ONLINE); // Publish online status
     }
     else
@@ -584,6 +726,10 @@ bool MQTTStart(bool restart)
       Serial.printf("Subscribed to %s\n", outbuf);
     else
       Serial.printf("ERROR: Subscribing to %s failed!\n", outbuf);
+    if (MQTTclient.subscribe(concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicNowPlaying, "/set", "")))
+      Serial.printf("Subscribed to %s\n", outbuf);
+    else
+      Serial.printf("ERROR: Subscribing to %s failed!\n", outbuf);
 #ifdef DEBUG_OUTPUT_MQTT
     Serial.println("DEBUG: subscribed to topics: ");
     Serial.printf("%s/%s/%s/set\n", MQTT_ROOT_TOPIC, UniqueDeviceName, TopicFront);
@@ -602,7 +748,15 @@ bool MQTTStart(bool restart)
 
 void checkIfMQTTIsConnected()
 {
+  static bool wasConnected = false;
   MQTTConnected = MQTTclient.connected();
+  if (wasConnected && !MQTTConnected)
+  {
+    Serial.printf("MQTT connection lost after %u s (state %d, RSSI %d dBm, WiFi %s, longest gap between MQTT loops %u ms).\n",
+                  (millis() - mqttConnectedSinceMillis) / 1000, MQTTclient.state(), WiFi.RSSI(),
+                  WiFi.isConnected() ? "up" : "down", maxMQTTLoopGapMs);
+  }
+  wasConnected = MQTTConnected;
   if (!MQTTConnected)
   {
     availabilityReported = false;
@@ -619,6 +773,15 @@ void MQTTCallback(char *topic, byte *payload, unsigned int length)
   Serial.println(topic);
   Serial.print("DEBUG: Payload length: ");
   Serial.println(length);
+#endif
+
+#ifdef MQTT_HOME_ASSISTANT
+  // Now-playing messages are larger than the 256-byte copy below: parse them straight from the payload.
+  if (strcmp(topic, concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicNowPlaying, "/set", "")) == 0)
+  {
+    MQTTParseNowPlaying(payload, length);
+    return;
+  }
 #endif
 
   const size_t bufferSize = 256; // Use a fixed-size character buffer for the payload (adjust size as needed)
@@ -921,6 +1084,10 @@ void MQTTCallback(char *topic, byte *payload, unsigned int length)
 
 void MQTTLoopFrequently()
 {
+  uint32_t now = millis();
+  if (lastMQTTLoopMillis != 0 && now - lastMQTTLoopMillis > maxMQTTLoopGapMs)
+    maxMQTTLoopGapMs = now - lastMQTTLoopMillis;
+  lastMQTTLoopMillis = now;
   MQTTclient.loop();
   checkIfMQTTIsConnected();
 }
@@ -1324,6 +1491,34 @@ bool MQTTReportDiscovery()
     char configTopic[128]; // longer than outbuf holds with a long device name
     delay(150);
     if (!MQTTPublish(concat7_into(configTopic, "homeassistant/binary_sensor/", UniqueDeviceName, "/", TopicCountdown, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
+      return false;
+  }
+
+  // Now Playing Active (now-playing screen driven by Home Assistant).
+  discovery.clear();
+  discovery["device"]["identifiers"][0] = UniqueDeviceName;
+  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+  discovery["device"]["model"] = DEVICE_MODEL;
+  discovery["device"]["name"] = DeviceNameForHA;
+  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+  discovery["device"]["connections"][0][0] = "mac";
+  discovery["device"]["connections"][0][1] = WiFi.macAddress();
+  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicNowPlaying, "", "", "", "");
+  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicNowPlaying, "", "", "", "");
+  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+  discovery["name"] = "Now Playing Active";
+  discovery["icon"] = "mdi:music-circle-outline";
+  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicNowPlaying, "", "");
+  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicNowPlaying, "", "");
+  discovery["value_template"] = "{{ 'ON' if value_json.active else 'OFF' }}";
+  discovery["payload_on"] = "ON";
+  discovery["payload_off"] = "OFF";
+
+  {
+    char configTopic[128];
+    delay(150);
+    if (!MQTTPublish(concat7_into(configTopic, "homeassistant/binary_sensor/", UniqueDeviceName, "/", TopicNowPlaying, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
       return false;
   }
 

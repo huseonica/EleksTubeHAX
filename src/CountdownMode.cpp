@@ -4,7 +4,6 @@
 #define COUNTDOWN_RESYNC_TOLERANCE_MS 1000
 #define COUNTDOWN_FRAME_MS 40      // outer tube fill rate, 25 fps
 #define COUNTDOWN_DIGIT_BUDGET_MS 12 // max time per loop spent on loading/pushing digit images
-#define COUNTDOWN_PUSH_ROWS 80
 #define COUNTDOWN_MIN_INTENSITY 0.1f
 
 // Exit: amber (HA hue 30, s 100). Entry: red (hue 0).
@@ -36,7 +35,12 @@ void CountdownMode::begin(TFTs *tfts, Backlights *backlights, Clock *uclock, Dim
   _tfts = tfts;
   _backlights = backlights;
   _uclock = uclock;
+#ifdef DIMMING
   _dimming = dimming;
+#else
+  (void)dimming;
+#endif
+  _digits.begin(tfts, countdownTubes);
 }
 
 const char *CountdownMode::getModeStr()
@@ -136,10 +140,7 @@ void CountdownMode::show()
   _tfts->chip_select.setAll();
   _tfts->fillScreen(TFT_BLACK);
 
-  for (uint8_t i = 0; i < 4; i++)
-    _shown[i] = TFTs::blanked;
-  _job = -1;
-  _loadingFile = 255;
+  _digits.reset();
   _phase = 0.5f;
   _lastPhaseMillis = millis();
   _lastFrameMillis = 0;
@@ -150,19 +151,23 @@ void CountdownMode::show()
 void CountdownMode::restore()
 {
   _showing = false;
-  _tfts->CancelImageLoad();
-  _loadingFile = 255;
-  _job = -1;
+  _digits.cancel();
   _backlights->clearOverride();
 
   _tfts->dimming = _savedDimming;
   _tfts->ProcessUpdatedDimming();
+  // Now playing takes the displays back by itself: don't draw the clock in between.
+  bool claimed = _displayClaimed && _displayClaimed();
+  bool redrawn = false;
+#ifdef DIMMING
   // Night dimming is paused while the countdown is shown. If a day/night boundary passed meanwhile,
   // apply it now instead of keeping the brightness saved at show() (check() redraws if it changes).
-  bool redrawn = _dimming && _dimming->check();
+  if (_dimming && !claimed)
+    redrawn = _dimming->check();
+#endif
   if (_savedEnabled)
   {
-    if (!redrawn)
+    if (!redrawn && !claimed)
       updateClockDisplay(*_tfts, *_uclock, TFTs::force);
   }
   else
@@ -225,95 +230,7 @@ void CountdownMode::loop()
     return; // digit work in the next loop keeps each loop short
   }
 
-  drawDigits(seconds_left, COUNTDOWN_DIGIT_BUDGET_MS);
-}
-
-// Returns 1 when the image is in the buffer, 0 while still loading, -1 on error.
-int8_t CountdownMode::loadImage(uint8_t file_index, uint32_t budget_ms)
-{
-  if (_tfts->IsImageInBuffer(file_index))
-    return 1;
-  if (_loadingFile != file_index)
-  {
-    _loadingFile = file_index;
-    if (!_tfts->BeginImageLoad(file_index))
-    {
-      _loadingFile = 255;
-      return -1;
-    }
-  }
-  if (!_tfts->ContinueImageLoad(budget_ms))
-    return 0;
-  _loadingFile = 255;
-  return _tfts->IsImageInBuffer(file_index) ? 1 : -1;
-}
-
-void CountdownMode::drawDigits(uint16_t seconds_left, uint32_t budget_ms)
-{
-  uint8_t target[4] = {
-      uint8_t(seconds_left % 10),
-      uint8_t((seconds_left % 60) / 10),
-      uint8_t((seconds_left / 60) % 10),
-      uint8_t((seconds_left / 600) % 10)};
-  uint8_t face = _tfts->current_graphic;
-  uint32_t started = millis();
-
-  while (millis() - started < budget_ms)
-  {
-    uint32_t budget_left = budget_ms - (millis() - started);
-
-    if (_job >= 0 && target[_job] != _jobValue)
-      _job = -1; // value changed while drawing: start over with the new one
-
-    if (_job < 0)
-    {
-      for (int8_t i = 0; i < 4; i++)
-      {
-        if (_shown[i] != target[i])
-        {
-          _job = i;
-          _jobValue = target[i];
-          _jobPushing = false;
-          break;
-        }
-      }
-      if (_job < 0)
-      {
-        // Everything is up to date: preload the next seconds digit so the next tick is only a push.
-        if (seconds_left > 1)
-          loadImage(face * 10 + (seconds_left - 1) % 10, budget_left);
-        return;
-      }
-    }
-
-    uint8_t tube = countdownTubes[_job];
-    if (!_jobPushing)
-    {
-      int8_t loaded = loadImage(face * 10 + _jobValue, budget_left);
-      if (loaded == 0)
-        return;
-      if (loaded < 0)
-      {
-        // Missing or broken image: leave the tube black instead of retrying every loop.
-        _tfts->chip_select.setDigit(tube);
-        _tfts->fillScreen(TFT_BLACK);
-        _shown[_job] = _jobValue;
-        _job = -1;
-        continue;
-      }
-      _jobPushing = true;
-      _pushRow = 0;
-    }
-
-    _tfts->chip_select.setDigit(tube);
-    _tfts->PushBufferRows(_pushRow, COUNTDOWN_PUSH_ROWS);
-    _pushRow += COUNTDOWN_PUSH_ROWS;
-    if (_pushRow >= TFT_HEIGHT)
-    {
-      _shown[_job] = _jobValue;
-      _job = -1;
-    }
-  }
+  _digits.draw(seconds_left, -1, COUNTDOWN_DIGIT_BUDGET_MS);
 }
 
 void CountdownMode::reportHeap(const char *when)

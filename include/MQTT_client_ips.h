@@ -2,6 +2,7 @@
 #define MQTT_client_H_
 
 #include "GLOBAL_DEFINES.h"
+#include "NowPlayingMode.h"
 
 #ifdef MQTT_USE_TLS
 #include "LittleFS.h"
@@ -80,6 +81,8 @@ extern bool MQTTCommandRainbowSecReceived;
 extern char MQTTCommandCountdownMode[];
 extern uint32_t MQTTCommandCountdownMs;
 extern bool MQTTCommandCountdownReceived;
+extern NowPlayingMessage MQTTCommandNowPlaying;
+extern bool MQTTCommandNowPlayingReceived;
 
 // Status to server.
 extern bool MQTTStatusMainPower;
@@ -103,11 +106,16 @@ extern bool MQTTStatusCountdownActive;
 extern bool MQTTStatusCountdownHidden;
 extern char MQTTStatusCountdownMode[];
 extern uint16_t MQTTStatusCountdownSeconds;
+extern bool MQTTStatusNowPlayingActive;
+extern bool MQTTStatusNowPlayingHidden;
+extern const char *MQTTStatusNowPlayingState;
+extern const char *MQTTStatusNowPlayingTitle;
 
 bool MQTTStart(bool restart);
 void MQTTLoopFrequently();
 void MQTTLoopInFreeTime();
 void MQTTReportBackEverything(bool force);
 void MQTTReportCountdown(bool force);
+void MQTTReportNowPlaying(bool force);
 
 #endif /* MQTT_client_H_ */

@@ -14,6 +14,7 @@
 #include "Backlights.h"
 #include "Clock.h"
 #include "DimmingManager.h"
+#include "SlicedDigits.h"
 
 #define COUNTDOWN_MAX_SEC 600
 
@@ -29,6 +30,10 @@ public:
 
   void begin(TFTs *tfts, Backlights *backlights, Clock *uclock, DimmingManager *dimming);
   void loop();
+
+  // Returns true when another mode (now playing) takes the displays back after the countdown,
+  // so restore() doesn't draw the clock first.
+  void setDisplayClaimCheck(bool (*claimed)()) { _displayClaimed = claimed; }
 
   void start(mode_t mode, uint32_t duration_ms); // start, resync or switch mode
   void stop();
@@ -48,7 +53,10 @@ private:
   TFTs *_tfts = nullptr;
   Backlights *_backlights = nullptr;
   Clock *_uclock = nullptr;
+#ifdef DIMMING
   DimmingManager *_dimming = nullptr;
+#endif
+  bool (*_displayClaimed)() = nullptr;
 
   mode_t _mode = none;
   uint32_t _endMillis = 0;
@@ -64,19 +72,12 @@ private:
   uint32_t _lastFrameMillis = 0;
   uint32_t _lastHeapReport = 0;
 
-  // Digits on tubes 2-5, in drawing priority: S ones, S tens, M ones, M tens.
-  uint8_t _shown[4];
-  int8_t _job = -1; // index into _shown being drawn, -1 = none
-  uint8_t _jobValue = 0;
-  bool _jobPushing = false;
-  uint16_t _pushRow = 0;
-  uint8_t _loadingFile = 255;
+  // Digits on tubes 2-5.
+  SlicedDigits _digits;
 
   void show();
   void restore();
   void end(const char *reason);
-  void drawDigits(uint16_t seconds_left, uint32_t budget_ms);
-  int8_t loadImage(uint8_t file_index, uint32_t budget_ms);
   void reportHeap(const char *when);
 };
 

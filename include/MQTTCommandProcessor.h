@@ -12,11 +12,12 @@
 #include "Menu.h"
 #include "StoredConfig.h"
 #include "CountdownMode.h"
+#include "NowPlayingMode.h"
 
 class MQTTCommandProcessor
 {
 public:
-  void begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu, CountdownMode *countdown);
+  void begin(TFTs *tfts, Backlights *backlights, Clock *uclock, StoredConfig *config, Menu *menu, CountdownMode *countdown, NowPlayingMode *nowPlaying);
   void loop();
   void loopInFreeTime();
 
@@ -27,6 +28,7 @@ private:
   StoredConfig *_config = nullptr;
   Menu *_menu = nullptr;
   CountdownMode *_countdown = nullptr;
+  NowPlayingMode *_nowPlaying = nullptr;
 
   uint32_t _lastCommandExecuted = (uint32_t)-1;
 
@@ -49,6 +51,7 @@ private:
   void handleBreathBpm();
   void handleRainbowSec();
   void handleCountdown();
+  void refreshMainDisplay(bool faceOnly);
 };
 
 #else
@@ -56,7 +59,7 @@ private:
 class MQTTCommandProcessor
 {
 public:
-  void begin(void *, void *, void *, void *, void *, void *) {}
+  void begin(void *, void *, void *, void *, void *, void *, void *) {}
   void loop() {}
   void loopInFreeTime() {}
 };

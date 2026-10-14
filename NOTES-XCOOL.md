@@ -38,7 +38,8 @@ Add `--upload-port /dev/cu.usbserial-XXX` if PlatformIO picks the wrong port.
   SSID `<your-iot-ssid>` (2.4 GHz only; the ESP32 can't use 5 GHz).
 - `MQTT_HOME_ASSISTANT` enabled: broker `<broker-ip>`, port `1883`, user `<mqtt-user>`.
   Use the IP, not `homeassistant.local`: the firmware's MQTT client doesn't resolve mDNS names.
-- Geolocation (IP-API) and dimming left at defaults.
+- Geolocation (IP-API) left at defaults. Night dimming (`DIMMING`) is commented out (2026-10-14): displays
+  and LEDs stay at normal brightness 24/7; Home Assistant controls the LED schedule.
 - The Wi-Fi password ends up in clear text in the firmware `.bin` too, so don't share build output.
 
 ## Clock faces
@@ -77,6 +78,21 @@ Add `--upload-port /dev/cu.usbserial-XXX` if PlatformIO picks the wrong port.
      until the next start (a same-mode resync keeps it hidden).
    - Digit images are loaded in 12 ms slices between pulse frames; there isn't enough RAM to
      preload a face's 10 images.
+
+4. Now playing mode (`src/NowPlayingMode.cpp`), driven by Home Assistant. RAM-only, like the countdown:
+   - Command topic `elekstubehax/elekstubeg2-xxxxxx/nowplaying/set`, JSON with `state`
+     (`playing` | `paused` | `stop`), `title`, `artist`, `album`, `playlist`, `position`, `duration` (seconds),
+     `index`, `total`, `next`, `format`, `shuffle`, `repeat`. Any field but `state` may be missing.
+   - Status topic `elekstubehax/elekstubeg2-xxxxxx/nowplaying` (`active`, `state`, `hidden`, `title`), and the HA
+     entity `binary_sensor.elekstube_ips_tube_clock_gen2_xxxxxx_now_playing_active`.
+   - Tube 1 play/pause icon, tube 2 track info (ASCII only, accents folded; long lines scroll one at a
+     time), tubes 3-6 time remaining (elapsed instead if `duration` is missing). LEDs untouched.
+   - Counts locally, resyncs on every message if more than 1 s off. Ends on `stop`, or with no message for
+     remaining + 60 s (playing) / 10 min (paused). A button press hides it until the title changes or a
+     new start after `stop`. The countdown has priority and hands back to now playing when it ends.
+   - The digit drawing shared with the countdown is in `src/SlicedDigits.cpp`.
+5. Diagnostics: `SLOW LOOP:` serial lines for any main loop over 1 s (time per part), and an
+   `MQTT connection lost ...` line with RSSI and the longest gap between MQTT loops.
 
 ## Upstream
 
